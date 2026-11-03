@@ -1,53 +1,45 @@
-# ESP-NOW ネイティブアダプター（実験段階）
+# ESP-NOW ネイティブアダプター
 
-ESP-IDF 5.x の ESP-NOW API を、AtomVM からカスタム NIF 経由で利用するためのコンポーネントです。
-`esp_now_nif.c` は **実装案**であり、優先対象の ESP32-C5 でもビルドと実機動作はまだ確認できていません。
+ESP-IDF 5.5 の ESP-NOW API を AtomVM から使うためのカスタム NIF です。
+XIAO ESP32-C5 と AtomVM `release-0.7 / 18b35870` でビルドし、実機の双方向通信を確認済みです。
 
-## 公開する API
+## Elixir API
 
-Elixir 側：`HelloEspNow.start(channel)`、`add_peer(mac)`、`send(mac, bytes)`、`recv()`、`mac()`。
+| 関数 | 戻り値 | 説明 |
+| --- | --- | --- |
+| `HelloEspNow.start(channel)` | `:ok \| {:error, code}` | STA モードで Wi-Fi と ESP-NOW を開始する |
+| `HelloEspNow.add_peer(mac)` | `:ok \| {:error, code}` | 6 バイトの STA MAC を送信先に登録する |
+| `HelloEspNow.send(mac, bytes)` | `:ok \| {:error, code}` | 1〜250 バイトの送信要求を受け付ける |
+| `HelloEspNow.recv()` | `:none \| {:ok, mac, bytes}` | 受信キューから 1 パケット取り出す |
+| `HelloEspNow.mac()` | `{:ok, mac}` | 自身の STA MAC を返す |
 
-ネイティブ NIF：`HelloEspNow.Native.start/1`、`add_peer/1`、`send/2`、`recv/0`、`mac/0`。
+`send/2` の `:ok` は送信要求を受け付けたことだけを表し、相手アプリでの受信完了は保証しません。
+NIF を含まない AtomVM では `{:error, :nif_not_loaded}` を返します。
 
-- `channel`：2.4 GHz の Wi-Fi チャネル（1〜11）。初期値は 6。
-- `mac`：6 バイトのバイナリ。デモではブロードキャスト用の `<<255, 255, 255, 255, 255, 255>>` を使用する。
-- `recv/0`：`:none` または `{:ok, source_mac, payload}` を返す。一度に取り出すのは最大 1 パケット。
-- `send/2`：ESP-IDF が送信要求を受け付けた場合は `:ok` を返す。相手側での受信成功を意味しない。
-- エラー：`{:error, esp_err_code}`。NIF を組み込んでいない環境では `{:error, :nif_not_loaded}` を返す想定。
+## 実装上の注意
 
-Wi-Fi の受信コールバックでは、受信データを固定長の FreeRTOS キューへコピーするだけにしています。
-**コールバック内で AtomVM の term を生成しません。**
-キューが満杯の場合はパケットを破棄します。破棄件数の計測はロードマップの Stage 5 で追加する予定です。
+Wi-Fi の受信コールバックは、受信データを固定長の FreeRTOS キューへコピーするだけです。
+AtomVM の term は VM スレッドで生成します。キューが満杯の場合はパケットを破棄し、現在は破棄件数を計測しません。
 
-## コンポーネントの配置とビルド
+PoC の設定は 2.4 GHz、チャネル 6、暗号化なしのユニキャストです。秘密情報の送信には使用しないでください。
+
+## ファームウェアへ組み込む
 
 ```sh
-# AtomVM は v0.7.0-beta.0 をチェックアウトしておく
 export ATOMVM_REPO="$HOME/atomvm/AtomVM"
-# 事前に ESP-IDF の export.sh を読み込んでおく
+. "$HOME/esp/esp-idf/export.sh"
 ./scripts/link_component.sh
-./scripts/build_custom_firmware.sh  # ESP32-C5 をビルド
+./scripts/build_custom_firmware.sh
 ```
 
-これらの補助スクリプトは自動で書き込みを行いません。
-実機の機種とポートを確認してから、AtomVM ソース内の `src/platforms/esp32` で
-`idf.py -B build-hello-esp32c5 -p PORT flash` を実行してください。
+補助スクリプトはビルドだけを行い、実機には書き込みません。対象ボードとポートを確認してから、
+AtomVM の `src/platforms/esp32` で次を実行します。
 
-カスタムファームウェアは `mix atomvm.esp32.install` で導入する**標準ファームウェアとは異なります**。
-まずカスタムファームウェアを導入し、続けてゲートウェイとノードの `.avm` を書き込みます。
+```sh
+idf.py -B build-hello-esp32c5 -p PORT flash
+```
 
-## 実機で確認する項目
+このカスタムファームウェアは、`mix atomvm.esp32.install` で導入する標準ファームウェアとは異なります。
+カスタムファームウェアを書いた後で、各アプリの `.avm` を書き込みます。
 
-1. AtomVM `v0.7.0-beta.0` に `REGISTER_NIF_COLLECTION` が正しく登録されること。
-2. 使用する ESP-IDF の `esp_now_recv_cb_t` が `esp_now_recv_info_t` を受け取る定義であること。
-3. AtomVM と NIF の Wi-Fi 初期化が競合しないこと（このデモでは無線の初期化を先に行う想定）。
-4. 対象チップとビルド設定で `USB_SERIAL_JTAG` が利用できること。
-5. ESP-IDF / AtomVM の診断ログが USB シリアルのデータに混入しないか、混入した場合に通信がどう影響を受けるか。
-6. `nvs_flash_init` の重複初期化や NVS パーティション構成が問題にならないこと。
-
-初期デモでは ESP-NOW の暗号化を使用しません。秘密情報は送らないでください。
-
-## 参考資料
-
-- [AtomVM NIF の最小実装例](https://qiita.com/mnishiguchi/items/3f067b674e8f45622152)
-- [ESP-IDF ESP-NOW API（ESP32-C5）](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32c5/api-reference/network/esp_now.html)
+詳しい手順は [開発手順](../../docs/development.md)、実測結果は [検証結果](../../docs/verification.md) を参照してください。

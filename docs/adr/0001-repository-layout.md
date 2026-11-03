@@ -1,6 +1,6 @@
-# ADR 0001: 3 つの独立した Mix プロジェクトを 1 つのリポジトリに置く
+# ADR 0001: ターゲットごとの独立した Mix プロジェクトを 1 つのリポジトリに置く
 
-- **状態**：採用
+- **状態**：採用（ADR 0003 で拡張）
 - **日付**：2026-11-03
 
 ## 背景
@@ -10,7 +10,7 @@ Raspberry Pi 4 向けの Nerves と ESP32 向けの AtomVM では、依存関係
 
 ## 決定
 
-`apps/nerves_host`、`apps/atomvm_gateway`、`apps/atomvm_node` を、それぞれ独立した Mix プロジェクトとします。
+`apps/atomvm_sender`、`apps/atomvm_node`、`apps/atomvm_gateway`、`apps/nerves_host` を、それぞれ独立した Mix プロジェクトとします。
 Umbrella プロジェクトにはしません。
 
 共通の軽量な Elixir プロトコル処理は `components/wire_protocol` に集約し、各 `mix.exs` の `elixirc_paths` から参照します。
@@ -27,3 +27,4 @@ ESP-NOW のネイティブアダプターは `components/esp_now` に配置し�
 
 - [アーキテクチャ](../architecture.md)
 - [ロードマップ](../roadmap.md)
+- [ADR 0003: ESP-NOW 実験を 2 段階へ再編する](0003-reorganize-experiments.md)

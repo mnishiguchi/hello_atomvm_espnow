@@ -1,70 +1,64 @@
 # アーキテクチャ
 
-このページは、Raspberry Pi 4、ESP-NOW ゲートウェイ、ESP32 ノードの役割と通信境界を整理したものです。
+この PoC は、ESP-NOW 単体と Nerves を含む経路を分けて検証します。2 台の XIAO ESP32-C5、
+カスタム NIF、wire protocol、node アプリは両方の実験で共通です。
 
-## 全体構成
-
-```text
-  apps/nerves_host           apps/atomvm_gateway             apps/atomvm_node
-  +----------------+         +----------------------+          +------------------+
-  | Raspberry Pi 4 |         | XIAO C5 + AtomVM     |          | XIAO C5 + AtomVM |
-  | Circuits.UART  |<--USB-->| :uart (USB_JTAG)     |          | 応答処理         |
-  | Demo.ping      |         | HelloLineBuffer      |          | PING → PONG      |
-  +----------------+         | Forwarder            |          +------------------+
-                             | HelloEspNow          |<--無線--->| HelloEspNow      |
-                             +----------------------+          +------------------+
-                                          ^                                ^
-                                          +------ 共通の ESP-IDF NIF ------+
-```
-
-Raspberry Pi は要求を送るホスト、ゲートウェイは通信手段を切り替える中継器、ノードは応答する機器です。
-ゲートウェイとノードのアプリケーションは AtomVM 上の Elixir で記述します。
-
-## 通信の境界
-
-- USB シリアルはバイト列のストリームです。`HelloLineBuffer.feed/2` で行の区切りを復元します。
-- ESP-NOW はパケット単位です。1 パケットに `PING <seq>\n` または `PONG <seq>\n` の 1 行を格納します。
-- ゲートウェイはコマンドの意味を解釈しません。ただし、不正な ESP-NOW フレームを USB シリアルへそのまま流さないよう、フレーム形式は確認します。
-- 無線受信コールバックは固定上限のあるキューへデータをコピーするだけです。Elixir 側は非ブロッキングの `recv/0` で取得し、AtomVM のプロセスで処理します。
-- 初期デモは暗号化しないブロードキャストを使用します。本番向けの無線設定やセキュリティ設計ではありません。
-- `send/2` が成功しても、それは送信要求の受付を意味するだけです。**相手アプリケーションが受信した証明にはなりません。**
-
-## ESP-NOW API
-
-| 関数 | 戻り値 | 役割 |
-| --- | --- | --- |
-| `HelloEspNow.start(channel)` | `:ok \| {:error, code}` | Wi-Fi を STA モードで初期化し、指定チャネルで ESP-NOW を開始する |
-| `HelloEspNow.add_peer(mac)` | `:ok \| {:error, code}` | 送信先を登録する。初期状態はブロードキャスト |
-| `HelloEspNow.send(mac, bytes)` | `:ok \| {:error, code}` | 1〜250 バイトの送信要求を行う |
-| `HelloEspNow.recv()` | `:none \| {:ok, sender, bytes}` | キューから 1 パケットを取得する（待機しない） |
-| `HelloEspNow.mac()` | `{:ok, six_bytes}` | 無線初期化後の STA MAC アドレスを取得する |
-
-## PING/PONG の流れ
+## Experiment 1：ESP-NOW 単体
 
 ```text
-Nerves ホスト      ゲートウェイ（USB）   ゲートウェイ（無線）    ノード
-    | PING 42\n        |                    |               |
-    |------------------->|   行を組み立てる  |               |
-    |                    |------------------->|--- PING ---->|
-    |                    |                    |      PONG を作成
-    |                    |                    |<--- PONG ----|
-    |<-------------------|<-------------------|               |
-    | PONG 42\n        |                    |               |
+apps/atomvm_sender                         apps/atomvm_node
++----------------------+                  +----------------------+
+| sequenceを自動採番   | -- ESP-NOW -->  | PINGを検証           |
+| 1秒ごとにPING送信    | <-- ESP-NOW --  | 同じsequenceでPONG    |
+| PONG/timeoutを表示   |                  | 受信ログを表示        |
++----------------------+                  +----------------------+
 ```
 
-ノードの `PONG` がホストまで戻れば、USB シリアルと ESP-NOW の双方向通信を確認できます。
+sender は USB からの指示を必要としません。PONG を受け取ると
+`{:sender, :pong, sequence, sender_mac}`、1 秒以内に届かなければ
+`{:sender, :timeout, sequence}` を表示します。
 
-## ESP32-C5 を優先する理由
+## Experiment 2：Nerves を含む経路
 
-初回 PoC はゲートウェイとノードを **両方とも XIAO ESP32-C5** に統一します。
-カスタム AtomVM ファームウェアを 1 種類だけビルドし、それぞれに異なる `.avm` アプリケーションを書き込みます。
+```text
+apps/nerves_host        apps/atomvm_gateway               apps/atomvm_node
++----------------+     +----------------------+          +------------------+
+| Raspberry Pi 4 |     | XIAO C5 + AtomVM   |          | XIAO C5 + AtomVM |
+| Circuits.UART  |<--->| USB/ESP-NOW中継     |<-------->| PING → PONG      |
+| RTT・成功数     | USB | 行バッファ           | ESP-NOW  | 応答処理         |
++----------------+     +----------------------+          +------------------+
+```
 
-`HelloEspNow` API と NIF の C ソースはチップ固有の処理をアプリケーションから切り離す構成のまま残します。ESP32-S3 の動作確認や異種チップ間の組み合わせ試験は、PoC の成功後に検討します。
+Nerves が要求元、gateway が USB シリアルと ESP-NOW の変換点、node が応答先です。
+gateway は PING/PONG の意味を変えず、完全な 1 行を 1 個の ESP-NOW パケットとして転送します。
 
-## 現時点の制約
+## アプリと共通部品
 
-- 再接続の監視・再送制御、送信完了コールバック、受信キューあふれの計測は未実装です。
-- USB シリアルと診断ログを分離できるかは実機確認が必要です。Nerves 側は想定外の行や長すぎる行を無視しますが、本番向けの十分な対策ではありません。
-- ESP32-C5 に対応する ESP-IDF ツールチェーンで NIF をコンパイルできるかは未確認です。
+| パス | 責務 |
+| --- | --- |
+| `components/esp_now` | ESP-IDF NIF と `HelloEspNow` API |
+| `components/wire_protocol` | PING/PONG の encode、decode、行バッファ |
+| `apps/atomvm_node` | 両実験に共通する応答処理 |
+| `apps/atomvm_sender` | Experiment 1 の要求元 |
+| `apps/atomvm_gateway` | Experiment 2 の中継 |
+| `apps/nerves_host` | Experiment 2 の要求元と計測 |
 
-実機確認には [検証チェックリスト](verification.md) を使用してください。
+sender と gateway は同じ物理ボードを使います。共通のネイティブファームウェアは書き直さず、
+役割に応じた `.avm` だけを切り替えます。
+
+## 通信境界
+
+- USB シリアルはバイトストリームなので、`HelloLineBuffer.feed/2` で行を復元する
+- ESP-NOW はパケット単位で、1 パケットに PING または PONG を 1 行入れる
+- Wi-Fi 受信コールバックは固定長キューへコピーするだけにし、AtomVM の term は VM スレッドで生成する
+- `HelloEspNow.send/2` の `:ok` は送信要求の受付であり、相手での受信完了ではない
+- 成功は、要求元へ同じ sequence の PONG が戻った時点で判定する
+
+## PoC 時点の制約
+
+- 2.4 GHz、チャネル 6、暗号化なしのユニキャスト
+- アプリ層の再送、送信完了通知、キューあふれ統計は未実装
+- gateway の通信データと ESP-IDF の診断ログは同じ USB ストリームを流れる
+- ESP32-S3、複数 node、暗号化は未検証
+
+結果は [検証結果](verification.md)、詳細ログは [worklog](worklog/) を参照してください。

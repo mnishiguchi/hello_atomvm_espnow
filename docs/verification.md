@@ -1,55 +1,48 @@
-# 実機検証チェックリスト
+# PoC 検証結果
 
-初回の実機試験で使用する記録用シートです。実際に確認できた項目だけにチェックを付けます。
+## 使用した環境
 
-## バージョンと機材
+| 項目 | 値 |
+| --- | --- |
+| AtomVM | `release-0.7 / 18b35870` |
+| ESP-IDF | `v5.5` |
+| Nerves | `2.0.0-pre.5` |
+| Nerves system | `nerves_system_rpi4 2.2.1` |
+| Nerves ビルド環境 | Elixir 1.20.2 / OTP 29 |
+| 無線 | 2.4 GHz、チャネル 6、暗号化なしのユニキャスト |
 
-- [ ] AtomVM のリリースタグとコミットを記録する：`v0.7.0-beta.0`
-- [ ] ESP-IDF のバージョンを記録する：`idf.py --version`
-- [ ] ゲートウェイのチップと USB ポートを記録する：`XIAO ESP32-C5 / ___`
-- [ ] ノードのチップと USB ポートを記録する：`XIAO ESP32-C5 / ___`
-- [ ] Raspberry Pi 4 の Nerves システムと USB ポートを記録する：`___`
+2 台の XIAO ESP32-C5 には、同じカスタム AtomVM ファームウェアと U.FL 外付けアンテナを使用しました。
 
-## ネイティブ NIF と AtomVM アプリ
+## 結果
 
-- [ ] ゲートウェイ用のカスタムファームウェアがビルドできる
-- [ ] ノード用のカスタムファームウェアがビルドできる
-- [ ] NIF が解決できる（`HelloEspNow.mac()` で `:nif_not_loaded` が返らない）
-- [ ] 両ボードで無線の起動が成功する（共通 API は `HelloEspNow.start(6)`）
-- [ ] 両ボードでブロードキャストの送信先登録が成功する
-- [ ] `apps/atomvm_gateway` の `.avm` をビルドして書き込める
-- [ ] `apps/atomvm_node` の `.avm` をビルドして書き込める
+| 実験 | 成功数 | timeout | RTT（最小 / 平均 / 最大） |
+| --- | ---: | ---: | --- |
+| Experiment 1：sender ↔ node | 121/121 | 0 | 25 / 33.40 / 47 ms |
+| Experiment 2：Nerves ↔ gateway ↔ node | 100/100 | 0 | 29 / 36.18 / 51 ms |
+| ホスト連続試験：UART 接続を保持 | 500/500 | 0 | 30 / 39.88 / 54 ms |
 
-## 無線と USB シリアル
+次の点も実機で確認しました。
 
-- [ ] ノードが `PING <seq>\n` を受信する
-- [ ] ノードが `PONG <seq>\n` を返信する
-- [ ] ゲートウェイの USB シリアルが Nerves へ接続される
-- [ ] `NervesHost.Demo.devices()` に想定した USB ポートが表示される
-- [ ] `NervesHost.Demo.ping_timed(42)` が `{:ok, 42, RTT}` を返す
-- [ ] `NervesHost.Demo.ping_many(100)` で受信成功件数が 100 件になる
+- カスタム NIF の起動、STA MAC 取得、peer 登録
+- PING と同じ sequence を持つ PONG の返信
+- sender と gateway の `.avm` 切り替え
+- Nerves から gateway を `ttyACM0` として認識
+- USB ストリームに診断ログが混ざっても、PoC クライアントが無関係な行を無視できること
+- U.FL アンテナを付けない状態では送信に失敗し、装着後に通信できたこと
 
-## 異常系
+ホストから 500 回送信する比較試験では、PING ごとに UART を開閉する方式は 477/500 でした。
+1 つの UART 接続を保持する方式へ変更すると 500/500 になったため、複数回試験では接続を再利用します。
+USB 再認識時に `/dev/ttyACM0` と `/dev/ttyACM1` が入れ替わることも確認し、以後は by-id を使用しました。
+UART 再利用版を Nerves へ OTA 更新した後も 100/100 で往復しました。Pi の再起動後は gateway が
+応答しなかったため、DTR/RTS で gateway を再起動してから試験しました。
 
-- [ ] ノードの電源を切ると PING がタイムアウトする（成功と誤判定しない）
-- [ ] 無線チャネルが異なるとタイムアウトする
-- [ ] 両方の XIAO ESP32-C5 で同じネイティブファームウェアを使えることを確認する
-- [ ] ゲートウェイの USB を挿し直し、再接続時の制約を記録する
-- [ ] ESP-IDF の起動ログや診断ログが通信データに混入していないか確認する
+## 未検証
 
-## 実験記録のひな形
+- node 停止時とチャネル不一致時の timeout
+- USB 抜き差し後の自動復旧
+- 暗号化、複数 node、長時間・高頻度通信
+- 受信キューが満杯になった場合の統計
 
-```text
-日付：
-AtomVM のコミット：
-ESP-IDF のバージョン：
-ゲートウェイのチップ／ファームウェア／ポート：
-ノードのチップ／ファームウェア／ポート：
-無線チャネル：
-起動時のログ：
-Nerves で計測した RTT（最小／平均／最大）：
-失敗した内容・観察結果：
-次に修正する内容：
-```
-
-実験の経緯と結果は `docs/worklog/YYYYMMDD-title.md` に保存します。
+実験条件と代表ログは [Experiment 1 実機試験](worklog/20261103-experiment1-hardware-test.md)と
+[Nerves を含む初回実機試験](worklog/20261103-first-hardware-test.md)、
+[ホスト連続・再接続試験](worklog/20261103-host-reliability-test.md)を参照してください。

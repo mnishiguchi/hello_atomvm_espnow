@@ -1,48 +1,59 @@
 # ハードウェア構成
 
-## 使用する 3 台の機器
+## 必要な機材
 
-1. **Raspberry Pi 4**：microSD に Nerves を書き込み、USB-A ポートからゲートウェイへ接続します。
-2. **ゲートウェイ**：XIAO ESP32-C5。USB-C で Raspberry Pi 4 と接続します。
-3. **ノード**：XIAO ESP32-C5。USB-C から別途給電します。
+- Raspberry Pi 4：Experiment 2 の Nerves host
+- XIAO ESP32-C5 × 2：sender / gateway 用と node 用
+- XIAO ESP32-C5 用 U.FL 外付けアンテナ × 2
+- USB ケーブルと給電環境
+
+ブレッドボードと Wi-Fi アクセスポイントは不要です。
+
+> **重要**：XIAO ESP32-C5 は外付けアンテナを使います。PoC では、アンテナ未装着が通信失敗の原因になりました。
+> 無線を試す前に、両方のボードへ確実に装着してください。
+
+## 使用したボード
+
+USB ポート名は挿し直すと変わることがあります。物理ボードは STA MAC または USB シリアル番号で識別します。
+
+| 役割 | STA MAC | Experiment 1 でのポート |
+| --- | --- | --- |
+| sender / gateway | `38:44:BE:A5:04:DC` | `/dev/ttyACM1` |
+| node | `10:BD:A3:CC:09:60` | `/dev/ttyACM0` |
+
+`tio --list` または `/dev/serial/by-id/` で、書き込み前に対応を確認してください。
+
+## Experiment 1
+
+2 台とも開発ホストへ接続します。USB は給電、書き込み、ログ採取にだけ使います。
 
 ```text
-Raspberry Pi 4 -- USB ケーブル -- XIAO ゲートウェイ  )) ESP-NOW 2.4 GHz ((  XIAO ノード
+開発ホスト -- USB -- XIAO sender  )) ESP-NOW ((  XIAO node -- USB -- 開発ホスト
 ```
 
-この段階ではブレッドボード配線は不要です。また、Wi-Fi ルーターやアクセスポイントも使いません。
-ゲートウェイの USB 接続は、Nerves から `/dev/ttyACM*` などのデバイスとして認識される想定です。
-実際のデバイス名は現物で確認します。
+## Experiment 2
 
-## 初期の無線設定
+sender に使ったボードへ gateway アプリを書き戻し、Raspberry Pi 4 へ接続します。node は別途給電します。
 
-- Wi-Fi：Station（STA）モード
-- チャネル：両方とも 6
-- プロトコル：ESP-NOW、ブロードキャスト MAC `FF:FF:FF:FF:FF:FF`
-- データ：ASCII の `PING 42\n` / `PONG 42\n`
-- 暗号化・鍵の配布：初期デモでは使用しない（実験室内の検証専用）
+```text
+Raspberry Pi 4 -- USB -- XIAO gateway  )) ESP-NOW ((  XIAO node
+```
 
-どちらの AtomVM アプリにも設定用の `Config` モジュールがあります。
-ユニキャストを試す場合は、両側の設定に**相手側の 6 バイトの MAC アドレス**を指定してください。
+Nerves では gateway が `/dev/ttyACM0` として認識されました。接続のたびに実際の名前を確認してください。
+
+## 無線設定
+
+- Wi-Fi mode：Station（STA）
+- 周波数帯：2.4 GHz
+- チャネル：6
+- ESP-NOW peer：相手の STA MAC を指定したユニキャスト
+- payload：`PING <seq>\n` / `PONG <seq>\n`
+- 暗号化：なし。実験用であり、秘密情報は送らない
+
+MAC とチャネルは各アプリの `Config` モジュールにあります。別のボードを使う場合は必ず変更してください。
 
 ## USB シリアルの注意点
 
-ESP32-C5 は、対応する構成で USB-Serial-JTAG を利用できます。
-AtomVM v0.7 では `:uart.open("USB_SERIAL_JTAG", [])` を使う構想です。
-ただしファームウェアや起動時の診断ログも USB に出力される場合があり、通信データと混ざる可能性があります。
-初回の検証では次の点に注意します。
-
-1. ノードの診断ログは、可能であれば開発用 PC から確認する。
-2. ゲートウェイの USB は Raspberry Pi 側へ接続する。起動ログが通信に混ざる場合は記録する。
-3. `PING` / `PONG` にログが混ざる場合は、ESP-IDF のコンソールを別の UART に変更するか、独立した CDC エンドポイントを使う方法を検討する。**クライアント側で余分な行を無視するだけでは、本番向けの対策として不十分**。
-4. XIAO ESP32-C5 のブートモード、書き込みポート、給電条件を確認する。
-
-## この PoC の対象範囲
-
-無線側 2 台はどちらも XIAO ESP32-C5 とします。混在構成の確認は省略し、まず同じカスタム AtomVM ファームウェアからゲートウェイ用とノード用の `.avm` を動かします。
-
-## 検証する順序
-
-まずゲートウェイとノードのカスタムファームウェアをビルドして書き込みます。
-診断出力で `{:node, :ready, ...}` と `{:gateway, :ready, ...}` を確認できる状態にしてから、Raspberry Pi 4 を接続します。
-各段階の記録には [実機検証チェックリスト](verification.md) を使用してください。
+gateway は `USB_SERIAL_JTAG` をデータ経路として使います。AtomVM と ESP-IDF の診断ログも同じストリームへ
+出力されるため、PoC クライアントは PING/PONG 以外の行を無視します。製品化する場合は、診断ログを別 UART
+または別 CDC endpoint へ分ける設計が必要です。

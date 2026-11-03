@@ -1,93 +1,121 @@
-# 開発手順
+# 開発・再現手順
 
-このページではホスト上の確認からカスタム AtomVM ファームウェア、Nerves の起動までを扱います。
-**実機に書き込む前に、必ず接続先ポートと対象ボードを確認してください。**
+実機へ書き込む前に、対象ボードとシリアルポートを確認してください。PoC で使用した MAC とポートは
+[ハードウェア構成](hardware.md)に記録しています。
 
-## 事前準備
+## 必要な環境
 
-- Elixir 1.17 以降、Erlang/OTP 27 以降（Mix プロジェクトのホスト実行用）
-- AtomVM `v0.7.0-beta.0` のソースチェックアウト
-- ESP32-C5 に対応する ESP-IDF 5.x のツールチェーン
-- Nerves の開発環境と Raspberry Pi 4 用システム
-- USB ケーブルとノード用の電源
+- AtomVM アプリとホストテスト：Elixir 1.17 以降、OTP 27 以降
+- Nerves firmware：Elixir 1.20 / OTP 29
+- AtomVM `release-0.7` のソース（実測時は commit `18b35870`）
+- ESP-IDF 5.5 と ESP32-C5 toolchain
+- Nerves の開発環境と Raspberry Pi 4
 
-## ホスト上での確認
+## 1. ホストテスト
 
 ```sh
 make check
 make demo
 make test
+make test-sender
 ```
 
-これらのコマンドでは、ESP-NOW NIF のコンパイルや実際の無線通信は確認できません。
+この段階では、NIF のリンクや実際の無線通信は確認しません。
 
-## カスタム AtomVM ファームウェア
+## 2. カスタム AtomVM firmware
+
+最初に AtomVM 側で `elixir_esp32boot` をビルドし、ESP-IDF の環境を有効にします。
 
 ```sh
-cd ~/atomvm/AtomVM
-git checkout v0.7.0-beta.0
-cd -
 export ATOMVM_REPO="$HOME/atomvm/AtomVM"
 . "$HOME/esp/esp-idf/export.sh"
-./scripts/link_component.sh
-./scripts/build_custom_firmware.sh  # 既定ターゲット: esp32c5
+./scripts/build_custom_firmware.sh
 ```
 
-実機への書き込みは自動では行いません。対象チップとポートを確認してから、明示的に実行してください。
+このスクリプトは `components/esp_now` を AtomVM の ESP32 components へ symlink し、
+`build-hello-esp32c5` に firmware を生成します。実機への書き込みは行いません。
+
+同じカスタム firmware を 2 台へ書き込みます。`PORT` は 1 台ずつ確認してください。
 
 ```sh
 cd "$ATOMVM_REPO/src/platforms/esp32"
-idf.py -B build-hello-esp32c5 -p /dev/ttyACM0 flash
-# ノードに書き込んだ後、ゲートウェイにも同じ C5 用カスタムファームウェアを書き込む
+idf.py --preview -B build-hello-esp32c5 -p PORT flash
 ```
 
-`idf.py -DATOMVM_ELIXIR_SUPPORT=on set-target` 相当の設定はビルド補助スクリプトに含めています。
-AtomVM v0.7 の `.avm` は通常、アプリケーション用のフラッシュ領域（一般的には `0x250000`）へ書き込みます。
-**カスタム NIF を入れたファームウェアを、標準版の `mix atomvm.esp32.install` で上書きしないでください。**
+標準 firmware を導入する `mix atomvm.esp32.install` は使わないでください。カスタム NIF が上書きされます。
 
-## AtomVM アプリケーションのビルドと書き込み
+## 3. MAC とチャネルを確認する
 
-まず ESP32-C5 用ファームウェアを 1 種類だけビルドします。両ボードのネイティブ部分は共通で、役割の違いは `.avm` アプリケーションで切り替えます。
+使用するボードに合わせ、次の設定を確認します。
+
+- `apps/atomvm_sender/lib/atomvm_sender/config.ex`
+- `apps/atomvm_gateway/lib/atomvm_gateway/config.ex`
+- `apps/atomvm_node/lib/atomvm_node/config.ex`
+
+PoC では 2.4 GHz のチャネル 6 と、相手の STA MAC を指定したユニキャストを使いました。
+
+## 4. Experiment 1
+
+リポジトリルートから node と sender の `.avm` を書き込みます。
 
 ```sh
-cd apps/atomvm_node
-mix deps.get
-mix atomvm.packbeam
-mix atomvm.esp32.flash --port /dev/ttyACM0
-
-cd ../atomvm_gateway
-mix deps.get
-mix atomvm.packbeam
-mix atomvm.esp32.flash --port /dev/ttyACM1
+./scripts/flash_application.sh node /dev/ttyACM0
+./scripts/flash_application.sh sender /dev/ttyACM1
 ```
 
-ゲートウェイは `AtomvmGateway.Config`、ノードは `AtomvmNode.Config` でチャネルと送信先を設定します。
-初期状態は両方ともチャネル 6、ブロードキャストなので、相手の MAC アドレスを事前に調べる必要はありません。
-複数のノードが動作する環境では `PING` に対して `PONG` が複数届く可能性があります。必要に応じてユニキャストへ切り替えてください。
+sender は起動後、1 秒ごとに PING を送ります。両方のシリアルログで、同じ sequence の PING/PONG を確認します。
 
-## Nerves のビルドと起動
+## 5. Experiment 2
+
+sender ボードへ gateway の `.avm` を書き戻します。ネイティブ firmware の再書き込みは不要です。
+
+```sh
+./scripts/flash_application.sh gateway /dev/ttyACM1
+```
+
+ホストへ接続したままなら、Nerves を使う前に gateway と node の往復を確認できます。
+
+```sh
+elixir scripts/ping_host.exs /dev/ttyACM1 42
+elixir scripts/ping_many_host.exs /dev/ttyACM1 100
+```
+
+複数回試験では UART を 1 回だけ開き、全 PING で同じ接続を再利用します。ポート番号の入れ替わりを
+避けるには、`/dev/serial/by-id/` の MAC を含むパスを指定してください。
+
+確認後、gateway ボードを Raspberry Pi 4 へ接続します。
+
+## 6. Nerves firmware
+
+Nerves 2.0.0-pre.5 は Elixir 1.20 / OTP 29 でビルドします。
 
 ```sh
 cd apps/nerves_host
 MIX_TARGET=rpi4 mix deps.get
 MIX_TARGET=rpi4 mix firmware
-# SD カードの内容が消えるため、書き込み先を確認した場合だけ実行する
-# MIX_TARGET=rpi4 mix firmware.burn
 ```
 
-`apps/nerves_host/config/config.exs` の `:gateway_serial_port` に `/dev/ttyACM0` などを指定します。
-Nerves の IEx から `NervesHost.Demo.ping_timed(42)`、`NervesHost.Demo.ping_many(100)` を実行します。
+SD カードへ書く場合だけ、書き込み先を確認して `MIX_TARGET=rpi4 mix firmware.burn` を実行します。
+既存の Nerves device へ更新する場合は、通常の Nerves firmware update 手順を使います。
 
-## 問題が発生した場合
+gateway のポートは `apps/nerves_host/config/config.exs` の `:gateway_serial_port` で指定します。
+Nerves の IEx では次を実行します。
 
-| 症状 | 確認する項目 |
+```elixir
+NervesHost.Demo.devices()
+NervesHost.Demo.ping_timed(42)
+NervesHost.Demo.ping_many(100, 100)
+```
+
+## 困ったとき
+
+| 症状 | 確認すること |
 | --- | --- |
-| `:nif_not_loaded` | 標準版ではなく、カスタム NIF を組み込んだ AtomVM ファームウェアが書き込まれているか |
-| `:startup_failed` | ESP-IDF のバージョン、NIF、NVS、UART デバイス。`esp_err_t` の数値も記録する |
-| ノードが `PING` を受信しない | 両ボードのチャネル、2.4 GHz、起動状態、ユニキャスト／ブロードキャストの設定 |
-| Raspberry Pi 側がタイムアウトする | ノードが `PONG` を返しているか。ESP-NOW の送信受付だけでは成功としない |
-| 不正なシリアルフレームを受信する | USB のコンソール出力や診断ログがデータに混入していないか |
-| `uart:open` でエラーになる | カスタムファームウェアと対象チップで `USB_SERIAL_JTAG` が使用可能か |
-| ESP-IDF のビルドに失敗する | `ATOMVM_REPO` のチェックアウト、ESP-IDF の互換性、ビルドディレクトリの分離 |
+| `:nif_not_loaded` | 標準 firmware ではなく、カスタム NIF 入り firmware か |
+| sender が timeout | node の起動、MAC、チャネル 6、両方の U.FL アンテナ |
+| node が PING を受けない | 2.4 GHz、peer 登録、送信先 MAC、起動ログ |
+| Nerves だけ timeout | gateway のポート名、node の PONG、USB ログの混入。Pi の再起動後は gateway も再起動する |
+| `uart:open` が失敗 | `USB_SERIAL_JTAG` の有効化とデバイス名 |
+| ESP-IDF build が失敗 | AtomVM checkout、ESP-IDF 5.5、`ATOMVM_REPO`、preview target |
 
-確認結果は [実機検証チェックリスト](verification.md) と [作業記録](worklog/README.md) に残してください。
+確認済みの条件と結果は [検証結果](verification.md) を参照してください。
