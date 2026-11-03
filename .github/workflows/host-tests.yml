@@ -1,0 +1,17 @@
+name: Host simulation tests
+on:
+  push:
+  pull_request:
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '27.3'
+          elixir-version: '1.18.4'
+      - run: elixir scripts/demo_host.exs
+      - run: elixir scripts/test_host.exs
+      - run: make check

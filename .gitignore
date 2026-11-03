@@ -1,0 +1,14 @@
+# Elixir / Mix
+**/_build/
+**/deps/
+**/cover/
+**/.elixir_ls/
+**/erl_crash.dump
+# Firmware / flash artifacts
+**/*.avm
+**/*.fw
+**/firmware_images/
+**/nerves_artifacts/
+# Editor / OS
+.DS_Store
+*.swp
