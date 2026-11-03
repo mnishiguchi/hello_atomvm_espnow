@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 for f in \
   apps/nerves_host/mix.exs \
+  apps/atomvm_sender/mix.exs \
   apps/atomvm_gateway/mix.exs \
   apps/atomvm_node/mix.exs \
   components/wire_protocol/hello_wire_protocol.ex \

@@ -30,34 +30,40 @@ defmodule AtomvmGateway do
   defp loop(serial, pending) do
     next_pending =
       case Serial.read(serial, @serial_timeout_ms) do
-        {:ok, chunk} when is_binary(chunk) -> forward_serial(chunk, pending)
-        {:error, :timeout} -> pending
+        {:ok, chunk} when is_binary(chunk) ->
+          :erlang.display({:gateway, :serial_rx, chunk})
+          forward_serial(chunk, pending)
+
+        {:error, :timeout} ->
+          pending
+
         {:error, reason} ->
           :erlang.display({:gateway, :serial_read_error, reason})
           pending
       end
 
     forward_radio(serial, @radio_drain_limit)
-    Process.sleep(10)
     loop(serial, next_pending)
   end
 
   defp forward_serial(chunk, pending) do
     case HelloLineBuffer.feed(pending, chunk) do
-      {lines, remaining} ->
+      {:error, reason} ->
+        :erlang.display({:gateway, :invalid_serial_frame, reason})
+        ""
+
+      {lines, remaining} when is_list(lines) and is_binary(remaining) ->
         for line <- lines do
           packet = line <> "\n"
           {:radio, bytes} = Forwarder.route(:serial, packet)
+
           case Radio.send(Config.peer_mac(), bytes) do
             :ok -> :ok
             error -> :erlang.display({:gateway, :radio_send_error, error})
           end
         end
-        remaining
 
-      {:error, reason} ->
-        :erlang.display({:gateway, :invalid_serial_frame, reason})
-        ""
+        remaining
     end
   end
 
@@ -66,19 +72,28 @@ defmodule AtomvmGateway do
   defp forward_radio(serial, budget) do
     case Radio.recv() do
       {:ok, _sender, packet} when is_binary(packet) ->
+        :erlang.display({:gateway, :radio_rx, packet})
+
         case HelloWireProtocol.validate_packet(packet) do
           :ok ->
             {:serial, bytes} = Forwarder.route(:radio, packet)
+
             case Serial.write(serial, bytes) do
               :ok -> :ok
               error -> :erlang.display({:gateway, :serial_write_error, error})
             end
-          error -> :erlang.display({:gateway, :radio_frame_error, error})
+
+          error ->
+            :erlang.display({:gateway, :radio_frame_error, error})
         end
+
         forward_radio(serial, budget - 1)
 
-      :none -> :ok
-      error -> :erlang.display({:gateway, :radio_read_error, error})
+      :none ->
+        :ok
+
+      error ->
+        :erlang.display({:gateway, :radio_read_error, error})
     end
   end
 

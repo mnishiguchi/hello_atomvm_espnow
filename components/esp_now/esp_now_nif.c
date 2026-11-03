@@ -8,6 +8,7 @@
 #include <stdbool.h>
 
 #include <esp_event.h>
+#include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
@@ -24,6 +25,8 @@
 
 #define DEMO_MAX_PAYLOAD 250
 #define DEMO_QUEUE_DEPTH 16
+
+static const char *TAG = "hello_esp_now";
 
 typedef struct {
     uint8_t sender[6];
@@ -47,6 +50,19 @@ static void on_receive(const esp_now_recv_info_t *info, const uint8_t *data, int
     memcpy(packet.payload, data, len);
     // Nonblocking; a full queue drops the packet rather than blocking Wi-Fi.
     (void) xQueueSend(s_receive_queue, &packet, 0);
+}
+
+static void on_send(const esp_now_send_info_t *info, esp_now_send_status_t status)
+{
+    if (!info || !info->des_addr) {
+        ESP_LOGW(TAG, "send callback without destination, status=%d", (int) status);
+        return;
+    }
+
+    ESP_LOGI(TAG, "send %02x:%02x:%02x:%02x:%02x:%02x status=%s",
+        info->des_addr[0], info->des_addr[1], info->des_addr[2],
+        info->des_addr[3], info->des_addr[4], info->des_addr[5],
+        status == ESP_NOW_SEND_SUCCESS ? "success" : "fail");
 }
 
 static term error_with_code(Context *ctx, int code)
@@ -95,11 +111,21 @@ static term nif_start(Context *ctx, int argc, term argv[])
     if (err != ESP_OK) return error_with_code(ctx, err);
     err = esp_wifi_start();
     if (err != ESP_OK) return error_with_code(ctx, err);
+    // ESP32-C5はデュアルバンドのため、チャネル固定前に2.4 GHzを明示する。
+    err = esp_wifi_set_band_mode(WIFI_BAND_MODE_2G_ONLY);
+    if (err != ESP_OK) return error_with_code(ctx, err);
     err = esp_wifi_set_channel((uint8_t) channel, WIFI_SECOND_CHAN_NONE);
     if (err != ESP_OK) return error_with_code(ctx, err);
+    uint8_t actual_channel = 0;
+    wifi_second_chan_t second_channel = WIFI_SECOND_CHAN_NONE;
+    err = esp_wifi_get_channel(&actual_channel, &second_channel);
+    if (err != ESP_OK) return error_with_code(ctx, err);
+    ESP_LOGI(TAG, "radio band=2.4GHz channel=%u", actual_channel);
     err = esp_now_init();
     if (err != ESP_OK) return error_with_code(ctx, err);
     err = esp_now_register_recv_cb(on_receive);
+    if (err != ESP_OK) return error_with_code(ctx, err);
+    err = esp_now_register_send_cb(on_send);
     if (err != ESP_OK) return error_with_code(ctx, err);
 
     s_channel = (uint8_t) channel;
@@ -116,7 +142,7 @@ static term nif_add_peer(Context *ctx, int argc, term argv[])
     memcpy(peer.peer_addr, term_binary_data(argv[0]), 6);
     peer.channel = s_channel;
     peer.ifidx = WIFI_IF_STA;
-    peer.encrypt = false; // Hello world only; future PPP handles encryption separately.
+    peer.encrypt = false; // PoCでは暗号化しない。
     esp_err_t err = esp_now_add_peer(&peer);
     if (err == ESP_OK || err == ESP_ERR_ESPNOW_EXIST) return OK_ATOM;
     return error_with_code(ctx, err);

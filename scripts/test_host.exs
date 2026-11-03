@@ -38,7 +38,10 @@ defmodule HostIntegrationTest do
   test "strict radio packet framing" do
     assert :ok = HelloWireProtocol.validate_packet("PING 7\n")
     assert {:error, :invalid_packet_boundary} = HelloWireProtocol.validate_packet("PING 7")
-    assert {:error, :invalid_packet_boundary} = HelloWireProtocol.validate_packet("PING 7\nPING 8\n")
+
+    assert {:error, :invalid_packet_boundary} =
+             HelloWireProtocol.validate_packet("PING 7\nPING 8\n")
+
     assert {:error, :invalid_frame} = HelloWireProtocol.validate_packet("LOG 7\n")
     assert {:error, :invalid_sequence} = HelloWireProtocol.validate_packet("PING -1\n")
   end

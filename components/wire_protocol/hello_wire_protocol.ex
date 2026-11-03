@@ -35,10 +35,24 @@ defmodule HelloWireProtocol do
   def decode(_), do: {:error, :invalid_frame}
 
   defp parse_sequence(kind, digits) do
-    case Integer.parse(digits) do
-      {sequence, ""} when sequence >= 0 and sequence <= @max_sequence ->
-        {:ok, {kind, sequence}}
+    case parse_digits(digits, 0, false) do
+      {:ok, sequence} -> {:ok, {kind, sequence}}
       _ -> {:error, :invalid_sequence}
     end
   end
+
+  defp parse_digits(<<>>, value, true), do: {:ok, value}
+  defp parse_digits(<<>>, _value, false), do: :error
+
+  defp parse_digits(<<digit, rest::binary>>, value, _seen) when digit >= ?0 and digit <= ?9 do
+    digit_value = digit - ?0
+
+    if value > div(@max_sequence - digit_value, 10) do
+      :error
+    else
+      parse_digits(rest, value * 10 + digit_value, true)
+    end
+  end
+
+  defp parse_digits(_digits, _value, _seen), do: :error
 end

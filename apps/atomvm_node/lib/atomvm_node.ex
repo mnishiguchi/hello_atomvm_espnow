@@ -4,10 +4,12 @@ defmodule AtomvmNode do
 
   def start do
     :erlang.display({:node, :starting, Config.channel()})
+
     case initialize() do
       :ok ->
         :erlang.display({:node, :ready, Radio.mac()})
         loop()
+
       {:error, reason} ->
         :erlang.display({:node, :startup_failed, reason})
         stopped_loop()
@@ -27,22 +29,32 @@ defmodule AtomvmNode do
         case HelloWireProtocol.validate_packet(bytes) do
           :ok ->
             line = binary_part(bytes, 0, byte_size(bytes) - 1)
+
             case Responder.respond(line) do
               {:ok, pong} ->
                 :erlang.display({:node, :ping, line})
+
                 case Radio.send(Config.peer_mac(), pong) do
                   :ok -> :ok
                   error -> :erlang.display({:node, :send_error, error})
                 end
-              _ -> :ok
+
+              _ ->
+                :ok
             end
-          error -> :erlang.display({:node, :invalid_packet, sender, error})
+
+          error ->
+            :erlang.display({:node, :invalid_packet, sender, error})
         end
-      :none -> Process.sleep(20)
+
+      :none ->
+        Process.sleep(20)
+
       error ->
         :erlang.display({:node, :radio_error, error})
         Process.sleep(100)
     end
+
     loop()
   end
 

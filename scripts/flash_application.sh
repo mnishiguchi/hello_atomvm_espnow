@@ -1,11 +1,16 @@
 #!/bin/sh
-# Flashes an AtomVM packbeam app. Custom AtomVM + NIF firmware is a prerequisite.
+# AtomVM packbeamアプリを書き込む。カスタムAtomVM + NIFファームウェアが前提。
 set -eu
 role="${1:-}"
 port="${2:-}"
-case "$role" in gateway) app=atomvm_gateway ;; node) app=atomvm_node ;; *) echo 'Usage: scripts/flash_application.sh gateway|node /dev/ttyACM0' >&2; exit 2 ;; esac
-if [ -z "$port" ]; then echo 'Port required: /dev/ttyACM0 or equivalent' >&2; exit 2; fi
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+case "$role" in
+  sender) app=atomvm_sender ;;
+  gateway) app=atomvm_gateway ;;
+  node) app=atomvm_node ;;
+  *) echo '使い方: scripts/flash_application.sh sender|gateway|node /dev/ttyACM0' >&2; exit 2 ;;
+esac
+if [ -z "$port" ]; then echo 'ポートを指定してください: /dev/ttyACM0 など' >&2; exit 2; fi
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root/apps/$app"
 mix deps.get
 mix atomvm.packbeam

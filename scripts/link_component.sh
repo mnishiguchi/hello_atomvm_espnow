@@ -2,7 +2,7 @@
 # Installs a symlink ONLY; never alters upstream source files.
 set -eu
 : "${ATOMVM_REPO:?Set ATOMVM_REPO to the v0.7.0-beta.0 source checkout}"
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 dest="$ATOMVM_REPO/src/platforms/esp32/components/hello_esp_now"
 if [ ! -d "$ATOMVM_REPO/src/platforms/esp32/components" ]; then
   echo "Missing AtomVM ESP32 components directory: $ATOMVM_REPO" >&2
