@@ -13,12 +13,18 @@ defmodule NervesHost.Demo do
   def ping_many(count \\ 10, interval_ms \\ 100)
       when is_integer(count) and count > 0 and count <= 1_000 and
              is_integer(interval_ms) and interval_ms >= 0 do
+    {:ok, uart} = NervesHost.GatewayClient.open_uart(device())
+
     results =
-      for seq <- 1..count do
-        result = ping_timed(seq)
-        IO.inspect(result, label: "PING #{seq}")
-        Process.sleep(interval_ms)
-        result
+      try do
+        for seq <- 1..count do
+          result = NervesHost.GatewayClient.ping_timed_uart(uart, seq)
+          IO.inspect(result, label: "PING #{seq}")
+          Process.sleep(interval_ms)
+          result
+        end
+      after
+        NervesHost.GatewayClient.close_uart(uart)
       end
 
     latencies = for {:ok, _, ms} <- results, do: ms
