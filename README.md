@@ -4,6 +4,18 @@ XIAO ESP32-C5 上の AtomVM から公式 ESP-NOW API を使い、PING/PONG を�
 
 当面の対象は XIAO ESP32-C5、AtomVM 0.7.0-beta.1 開発版（`dd3d0ea9`）、ESP-IDF 5.5、Nerves 2.0.0-pre.5 です。
 
+## まず試す
+
+Elixir、Erlang/OTP、[just](https://github.com/casey/just) を用意し、リポジトリのルートで実行します。対応バージョンは [開発手順](docs/development.md#必要な環境) を参照してください。
+
+```sh
+just         # コマンド一覧
+just demo    # 実機なしで PING/PONG を実演
+just test    # ホスト上で共通処理を検証
+```
+
+`just demo` の最後に `PONG 42` と `Result: OK` が表示されます。構成チェックは `just check`、sender のテストは `just test-sender` で実行できます。
+
 ## 仕組み
 
 Experiment 1 は、2 台の ESP32-C5 だけで無線往復を確認します。
@@ -64,47 +76,17 @@ end
 
 4 つのアプリは独立した Mix プロジェクトです。Nerves と AtomVM でツールチェーンが異なるため、Umbrella にはしていません。
 
-## ホストで確認する
-
-Elixir を利用できる環境で、実機を使わないテストを実行できます。
-
-```sh
-make check
-make demo
-make test
-make test-sender
-```
-
-公式ドライバと実際の無線通信はホストテストの対象外です。受信メッセージの形式、peer と sequence の照合はホストで確認できます。
-
 ## 実機で再現する
 
 必要な機材、MAC アドレス、アンテナの注意点は [ハードウェア構成](docs/hardware.md)、
 ファームウェアのビルドと書き込みは [開発手順](docs/development.md) を参照してください。
 
-PoC で使用したアプリの切り替えは次のとおりです。ポート名は接続環境に合わせて変更します。
-
-```sh
-# Experiment 1
-./scripts/flash_application.sh node /dev/ttyACM0
-./scripts/flash_application.sh sender /dev/ttyACM1
-
-# Experiment 2へ戻す
-./scripts/flash_application.sh gateway /dev/ttyACM1
-```
-
-Nerves の IEx では次の関数で確認できます。
-
-```elixir
-NervesHost.Demo.devices()
-NervesHost.Demo.ping_timed(42)
-NervesHost.Demo.ping_many(100, 100)
-```
+2 台の XIAO があれば Experiment 1 を試せます。Raspberry Pi 4 から往復を測る場合は、続けて Experiment 2 に進みます。
 
 ## PoC の範囲
 
 - 2.4 GHz、チャネル 6、暗号化なしのユニキャスト
-- node は 1 台、アプリ層の再送なし
+- node は 1 台。ホストの連続試験ではアプリ層の再送を選択可能
 - 通信内容は単純な ASCII 行
 - ESP32-S3、暗号化、複数 node、OTA は未検証
 - gateway のデータと ESP-IDF の診断ログは同じ USB ストリームを使用

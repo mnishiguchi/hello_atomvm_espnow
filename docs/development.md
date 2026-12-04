@@ -6,6 +6,7 @@
 ## 必要な環境
 
 - AtomVM アプリとホストテスト：Elixir 1.17 以降、OTP 27 以降
+- コマンド実行：[just](https://github.com/casey/just)
 - Nerves firmware：Elixir 1.20 / OTP 29
 - AtomVM `release-0.7` の公式 ESP-NOW 追加 commit `dd3d0ea930a25462e34b730a0ec7cc9b16092391`（0.7.0-beta.1 開発版）
 - ESP-IDF 5.5 と ESP32-C5 toolchain
@@ -13,14 +14,16 @@
 
 ## 1. ホストテスト
 
+リポジトリのルートで実行してください。`just` でコマンド一覧を表示できます。
+
 ```sh
-make check
-make demo
-make test
-make test-sender
+just check
+just demo
+just test
+just test-sender
 ```
 
-この段階では、公式ドライバや実際の無線通信は確認しません。
+デモでは `PONG 42` が返り、最後に `Result: OK` と表示されます。この段階では、公式ドライバや実際の無線通信は確認しません。
 
 ## 2. 公式 ESP-NOW 対応 AtomVM firmware
 
@@ -34,7 +37,7 @@ git -C "$ATOMVM_REPO" submodule update --init --recursive
 cmake -S "$ATOMVM_REPO" -B "$ATOMVM_REPO/build"
 cmake --build "$ATOMVM_REPO/build" --target elixir_esp32boot
 . "$HOME/esp/esp-idf/export.sh"
-./scripts/build_firmware.sh
+just build-firmware
 ```
 
 このスクリプトは `firmware/sdkconfig.espnow` を追加設定として渡し、公式ドライバを有効にして `build-espnow-esp32c5` に firmware を生成します。既存の sdkconfig で公式 ESP-NOW が無効の場合は失敗として報告します。実機への書き込みは行いません。
@@ -42,8 +45,7 @@ cmake --build "$ATOMVM_REPO/build" --target elixir_esp32boot
 同じ公式 ESP-NOW 対応 firmware を 2 台へ書き込みます。`PORT` は 1 台ずつ確認してください。
 
 ```sh
-cd "$ATOMVM_REPO/src/platforms/esp32"
-idf.py --preview -B build-espnow-esp32c5 -p PORT flash
+(cd "$ATOMVM_REPO/src/platforms/esp32" && idf.py --preview -B build-espnow-esp32c5 -p PORT flash)
 ```
 
 `mix atomvm.esp32.install` は使わないでください。現時点で公開済み beta.0 の firmware には公式 ESP-NOW がありません。
@@ -62,11 +64,11 @@ PoC では 2.4 GHz のチャネル 6 と、相手の STA MAC を指定したユ�
 
 ## 4. Experiment 1
 
-リポジトリルートから node と sender の `.avm` を書き込みます。
+リポジトリのルートから node と sender の `.avm` を書き込みます。以下のポートは例です。`ls -l /dev/serial/by-id/` または `tio --list` で、ボードのシリアル番号とポートの対応を確認してから実行します。
 
 ```sh
-./scripts/flash_application.sh node /dev/ttyACM0
-./scripts/flash_application.sh sender /dev/ttyACM1
+just flash-app node /dev/ttyACM0
+just flash-app sender /dev/ttyACM1
 ```
 
 sender は起動後、1 秒ごとに PING を送ります。両方のシリアルログで、同じ sequence の PING/PONG を確認します。
@@ -76,14 +78,14 @@ sender は起動後、1 秒ごとに PING を送ります。両方のシリア�
 sender ボードへ gateway の `.avm` を書き戻します。ネイティブ firmware の再書き込みは不要です。
 
 ```sh
-./scripts/flash_application.sh gateway /dev/ttyACM1
+just flash-app gateway /dev/ttyACM1
 ```
 
 ホストへ接続したままなら、Nerves を使う前に gateway と node の往復を確認できます。
 
 ```sh
-elixir scripts/ping_host.exs /dev/ttyACM1 42
-elixir scripts/ping_many_host.exs /dev/ttyACM1 100
+just ping-host /dev/ttyACM1 42
+just ping-many-host /dev/ttyACM1 100
 ```
 
 複数回試験では UART を 1 回だけ開き、全 PING で同じ接続を再利用します。ポート番号の入れ替わりを
@@ -113,7 +115,7 @@ NervesHost.Demo.ping_timed(42)
 NervesHost.Demo.ping_many(100, 100)
 ```
 
-`NervesHost.Demo.ping_many(100, 100, 1)` では、timeout した PING を同じ sequence で最大 1 回再送します。開発ホストでは `elixir scripts/ping_many_host.exs PORT 100 1` で試せます。再送の既定値は 0、上限は 3 回です。PING は状態を変えないため、node は同じ sequence に再び PONG を返せます。
+`NervesHost.Demo.ping_many(100, 100, 1)` では、timeout した PING を同じ sequence で最大 1 回再送します。開発ホストでは `just ping-many-host PORT 100 1` で試せます。再送の既定値は 0、上限は 3 回です。PING は状態を変えないため、node は同じ sequence に再び PONG を返せます。
 
 集計の `first_attempt_received` は初回成功数、`received` は最終成功数、`retransmissions` は再送した回数です。RTT は成功した試行について集計し、`avg_elapsed_ms` は成功した要求について、再送前の待ち時間を含めて集計します。
 
