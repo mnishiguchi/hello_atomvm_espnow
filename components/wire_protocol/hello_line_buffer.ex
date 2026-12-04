@@ -21,4 +21,23 @@ defmodule HelloLineBuffer do
       {lines, remaining}
     end
   end
+
+  @doc "上限を超えた行だけを次の改行まで読み飛ばす。"
+  def feed_skipping_oversized(:discarding, chunk) do
+    case :binary.split(chunk, "\n") do
+      [_partial] -> {[], :discarding}
+      [_discarded, rest] -> feed_skipping_oversized("", rest)
+    end
+  end
+
+  def feed_skipping_oversized(pending, chunk) when is_binary(pending) and is_binary(chunk) do
+    [remaining | reversed_lines] =
+      pending
+      |> Kernel.<>(chunk)
+      |> :binary.split("\n", [:global])
+      |> Enum.reverse()
+
+    lines = reversed_lines |> Enum.filter(&(byte_size(&1) <= @max_line_bytes)) |> Enum.reverse()
+    {lines, if(byte_size(remaining) <= @max_line_bytes, do: remaining, else: :discarding)}
+  end
 end

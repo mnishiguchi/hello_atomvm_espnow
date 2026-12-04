@@ -6,9 +6,4 @@ defmodule AtomvmGateway.ForwarderTest do
     assert AtomvmGateway.Forwarder.route(:serial, payload) == {:radio, payload}
     assert AtomvmGateway.Forwarder.route(:radio, payload) == {:serial, payload}
   end
-
-  test "native driver stub reports unloaded firmware on host" do
-    assert AtomvmGateway.Radio.start(6) == {:error, :nif_not_loaded}
-    assert AtomvmGateway.Radio.mac() == {:error, :nif_not_loaded}
-  end
 end

@@ -1,107 +1,87 @@
 defmodule AtomvmGateway do
   @moduledoc "Nerves USB serial と ESP-NOW 間を透明転送する AtomVM entrypoint。"
-  alias AtomvmGateway.{Config, Forwarder, Radio, Serial}
-
-  @serial_timeout_ms 20
-  @radio_drain_limit 8
+  @compile {:no_warn_undefined, :espnow}
+  alias AtomvmGateway.{Config, Forwarder, Serial}
 
   def start do
-    :erlang.display({:gateway, :starting, Config.channel()})
+    {:ok, radio} = :espnow.open(channel: Config.channel())
+    peer = Config.peer_mac()
 
-    case initialize() do
-      {:ok, serial} ->
-        :erlang.display({:gateway, :ready, Radio.mac()})
-        loop(serial, "")
-
-      {:error, reason} ->
-        :erlang.display({:gateway, :startup_failed, reason})
-        stopped_loop()
-    end
-  end
-
-  defp initialize do
-    with :ok <- Radio.start(Config.channel()),
-         :ok <- Radio.add_peer(Config.peer_mac()) do
+    try do
+      :ok = :espnow.add_peer(radio, peer)
       serial = Serial.open(Config.serial())
-      if is_port(serial), do: {:ok, serial}, else: {:error, {:serial_open, serial}}
-    end
-  end
+      true = is_port(serial)
 
-  defp loop(serial, pending) do
-    next_pending =
-      case Serial.read(serial, @serial_timeout_ms) do
-        {:ok, chunk} when is_binary(chunk) ->
-          :erlang.display({:gateway, :serial_rx, chunk})
-          forward_serial(chunk, pending)
+      try do
+        gateway = self()
+        reader = spawn_link(fn -> Serial.receive_chunks(serial, gateway) end)
 
-        {:error, :timeout} ->
-          pending
-
-        {:error, reason} ->
-          :erlang.display({:gateway, :serial_read_error, reason})
-          pending
+        try do
+          :erlang.display({:gateway, :ready, peer})
+          loop(radio, peer, serial, reader, "")
+        after
+          Process.unlink(reader)
+          Process.exit(reader, :shutdown)
+        end
+      after
+        Serial.close(serial)
       end
-
-    forward_radio(serial, @radio_drain_limit)
-    loop(serial, next_pending)
-  end
-
-  defp forward_serial(chunk, pending) do
-    case HelloLineBuffer.feed(pending, chunk) do
-      {:error, reason} ->
-        :erlang.display({:gateway, :invalid_serial_frame, reason})
-        ""
-
-      {lines, remaining} when is_list(lines) and is_binary(remaining) ->
-        for line <- lines do
-          packet = line <> "\n"
-          {:radio, bytes} = Forwarder.route(:serial, packet)
-
-          case Radio.send(Config.peer_mac(), bytes) do
-            :ok -> :ok
-            error -> :erlang.display({:gateway, :radio_send_error, error})
-          end
-        end
-
-        remaining
+    after
+      :espnow.close(radio)
     end
   end
 
-  defp forward_radio(_serial, 0), do: :ok
+  defp loop(radio, peer, serial, reader, pending) do
+    receive do
+      {:serial_read, ^reader, {:ok, chunk}} ->
+        # 中継中にも次の読み取りを進める。待ち行列に積むチャンクは 1 件まで。
+        send(reader, :read_next)
+        next_pending = forward_serial(radio, peer, chunk, pending)
+        loop(radio, peer, serial, reader, next_pending)
 
-  defp forward_radio(serial, budget) do
-    case Radio.recv() do
-      {:ok, _sender, packet} when is_binary(packet) ->
-        :erlang.display({:gateway, :radio_rx, packet})
+      {:serial_read, ^reader, error} ->
+        :erlang.display({:gateway, :serial_read_error, error})
+        send(reader, :read_next)
+        loop(radio, peer, serial, reader, pending)
 
-        case HelloWireProtocol.validate_packet(packet) do
-          :ok ->
-            {:serial, bytes} = Forwarder.route(:radio, packet)
+      {:espnow, :rx, ^peer, packet, %{rssi: rssi}} ->
+        forward_radio(serial, packet, rssi)
+        loop(radio, peer, serial, reader, pending)
 
-            case Serial.write(serial, bytes) do
-              :ok -> :ok
-              error -> :erlang.display({:gateway, :serial_write_error, error})
-            end
+      {:espnow, :rx, _other, _packet, _meta} ->
+        loop(radio, peer, serial, reader, pending)
+    end
+  end
 
-          error ->
-            :erlang.display({:gateway, :radio_frame_error, error})
+  defp forward_serial(radio, peer, chunk, pending) do
+    {frames, remaining} = Forwarder.serial_frames(pending, chunk)
+
+    for {{kind, sequence}, bytes} <- frames do
+      Config.trace({:gateway, :serial_frame, kind, sequence})
+
+      case :espnow.send(radio, peer, bytes) do
+        :ok -> Config.trace({:gateway, :radio_send_result, kind, sequence, :ok})
+        error -> :erlang.display({:gateway, :radio_send_result, kind, sequence, error})
+      end
+    end
+
+    remaining
+  end
+
+  defp forward_radio(serial, packet, rssi) do
+    Config.trace({:gateway, :radio_rx, packet, rssi})
+
+    case HelloWireProtocol.validate_packet(packet) do
+      :ok ->
+        {:serial, bytes} = Forwarder.route(:radio, packet)
+
+        case Serial.write(serial, bytes) do
+          :ok -> :ok
+          error -> :erlang.display({:gateway, :serial_write_error, error})
         end
-
-        forward_radio(serial, budget - 1)
-
-      :none ->
-        :ok
 
       error ->
-        :erlang.display({:gateway, :radio_read_error, error})
-    end
-  end
-
-  defp stopped_loop do
-    receive do
-      :stop -> :ok
-    after
-      5_000 -> stopped_loop()
+        :erlang.display({:gateway, :radio_frame_error, error})
     end
   end
 end

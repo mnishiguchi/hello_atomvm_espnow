@@ -8,8 +8,7 @@ defmodule AtomvmSender.MixProject do
       elixir: "~> 1.17",
       elixirc_paths: [
         "lib",
-        Path.expand("../../components/wire_protocol", __DIR__),
-        Path.expand("../../components/esp_now/elixir", __DIR__)
+        Path.expand("../../components/wire_protocol", __DIR__)
       ],
       start_permanent: Mix.env() == :prod,
       atomvm: [start: AtomvmSender],

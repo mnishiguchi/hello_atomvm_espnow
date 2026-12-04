@@ -9,7 +9,7 @@
 
 ブレッドボードと Wi-Fi アクセスポイントは不要です。
 
-> **重要**：XIAO ESP32-C5 は外付けアンテナを使います。PoC では、アンテナ未装着が通信失敗の原因になりました。
+> **重要**：XIAO ESP32-C5 は外付けアンテナを使います。
 > 無線を試す前に、両方のボードへ確実に装着してください。
 
 ## 使用したボード
@@ -39,7 +39,7 @@ sender に使ったボードへ gateway アプリを書き戻し、Raspberry Pi 
 Raspberry Pi 4 -- USB -- XIAO gateway  )) ESP-NOW ((  XIAO node
 ```
 
-Nerves では gateway が `/dev/ttyACM0` として認識されました。接続のたびに実際の名前を確認してください。
+Nerves 側で gateway のポート名を確認し、設定と一致させてください。
 
 ## 無線設定
 

@@ -88,23 +88,12 @@ defmodule NervesHost.GatewayClient do
     else
       case Circuits.UART.read(uart, remaining) do
         {:ok, chunk} when is_binary(chunk) ->
-          case HelloLineBuffer.feed(pending, chunk) do
-            {:error, _} ->
-              # 起動ログやESP-IDF診断行はデモ用フレーム上限を超えることがある。
-              # このバッチを破棄し、対応するPONGを引き続き待つ。
-              read_pong(uart, sequence, deadline, "", start)
+          {lines, rest} = HelloLineBuffer.feed_skipping_oversized(pending, chunk)
 
-            {lines, rest} when is_list(lines) and is_binary(rest) ->
-              matched? =
-                Enum.any?(lines, fn line ->
-                  HelloWireProtocol.decode(line) == {:ok, {:pong, sequence}}
-                end)
-
-              if matched? do
-                {:ok, sequence, System.monotonic_time(:millisecond) - start}
-              else
-                read_pong(uart, sequence, deadline, rest, start)
-              end
+          if Enum.any?(lines, &(HelloWireProtocol.decode(&1) == {:ok, {:pong, sequence}})) do
+            {:ok, sequence, System.monotonic_time(:millisecond) - start}
+          else
+            read_pong(uart, sequence, deadline, rest, start)
           end
 
         {:error, :timeout} ->

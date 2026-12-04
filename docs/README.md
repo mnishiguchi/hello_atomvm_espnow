@@ -1,6 +1,6 @@
 # ドキュメント
 
-PoC は完了しています。初めて読む場合は、目的に合わせて次の文書から参照してください。
+公式 ESP-NOW API を使うサンプルの設計、手順、実測をまとめています。初めて読む場合は、目的に合わせて次の文書から参照してください。
 
 ## 実装を理解する
 
@@ -15,10 +15,6 @@ PoC は完了しています。初めて読む場合は、目的に合わせて�
 - [ADR](adr/)：リポジトリ構成、Nerves 2、実験分割の判断
 - [worklog](worklog/)：試行錯誤、失敗原因、実機ログ
 - [assets](assets/)：写真や図の置き場所
-
-特に実測結果の詳細は、[Experiment 1 実機試験](worklog/20261103-experiment1-hardware-test.md)と
-[Nerves を含む初回実機試験](worklog/20261103-first-hardware-test.md)、
-[ホスト連続・再接続試験](worklog/20261103-host-reliability-test.md)にあります。
 
 ## 文書の使い分け
 

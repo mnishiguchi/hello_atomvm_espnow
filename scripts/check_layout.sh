@@ -7,7 +7,7 @@ for f in \
   apps/atomvm_gateway/mix.exs \
   apps/atomvm_node/mix.exs \
   components/wire_protocol/hello_wire_protocol.ex \
-  components/esp_now/README.md \
+  firmware/sdkconfig.espnow \
   docs/roadmap.md \
   scripts/demo_host.exs \
   scripts/test_host.exs

@@ -1,7 +1,7 @@
 # アーキテクチャ
 
 この PoC は、ESP-NOW 単体と Nerves を含む経路を分けて検証します。2 台の XIAO ESP32-C5、
-カスタム NIF、wire protocol、node アプリは両方の実験で共通です。
+公式 ESP-NOW ドライバ、wire protocol、node アプリは両方の実験で共通です。
 
 ## Experiment 1：ESP-NOW 単体
 
@@ -15,8 +15,7 @@ apps/atomvm_sender                         apps/atomvm_node
 ```
 
 sender は USB からの指示を必要としません。PONG を受け取ると
-`{:sender, :pong, sequence, sender_mac}`、1 秒以内に届かなければ
-`{:sender, :timeout, sequence}` を表示します。
+`{:sender, :pong, sequence, sender_mac, rssi}` を表示します。無線送信成功後に 1 秒以内に PONG が届かなければ `{:sender, :timeout, sequence}`、送信自体が失敗した場合は `:send_error` を表示します。
 
 ## Experiment 2：Nerves を含む経路
 
@@ -36,7 +35,7 @@ gateway は PING/PONG の意味を変えず、完全な 1 行を 1 個の ESP-NO
 
 | パス | 責務 |
 | --- | --- |
-| `components/esp_now` | ESP-IDF NIF と `HelloEspNow` API |
+| `firmware/sdkconfig.espnow` | 公式 ESP-NOW ドライバの有効化 |
 | `components/wire_protocol` | PING/PONG の encode、decode、行バッファ |
 | `apps/atomvm_node` | 両実験に共通する応答処理 |
 | `apps/atomvm_sender` | Experiment 1 の要求元 |
@@ -50,14 +49,17 @@ sender と gateway は同じ物理ボードを使います。共通のネイテ�
 
 - USB シリアルはバイトストリームなので、`HelloLineBuffer.feed/2` で行を復元する
 - ESP-NOW はパケット単位で、1 パケットに PING または PONG を 1 行入れる
-- Wi-Fi 受信コールバックは固定長キューへコピーするだけにし、AtomVM の term は VM スレッドで生成する
-- `HelloEspNow.send/2` の `:ok` は送信要求の受付であり、相手での受信完了ではない
+- `:espnow.open/1` で開いた port を各アプリが保持し、`:espnow.add_peer/2` と `:espnow.send/3` を直接呼び出す
+- 無線受信は `{:espnow, :rx, mac, data, %{rssi: rssi}}` メッセージを `receive` で処理する。gateway の USB 受信は専用プロセスが `:uart.read/1` で待機する。中継プロセスは USB と無線の受信をメッセージとして扱い、処理待ちの USB チャンクは 1 件までに制限する
+- 設定済み peer 以外の受信フレームは破棄する。MAC 照合は認証ではなく、無線干渉も防げない
+- `:espnow.send/3` の `:ok` はユニキャストの無線レベルの ACK を示す。アプリ層で PING を処理した保証ではない
+- sender は単調増加時計で PONG の待機期限を管理する。不正フレームで待機期限を延長しない
 - 成功は、要求元へ同じ sequence の PONG が戻った時点で判定する
 
 ## PoC 時点の制約
 
 - 2.4 GHz、チャネル 6、暗号化なしのユニキャスト
-- アプリ層の再送、送信完了通知、キューあふれ統計は未実装
+- ホストの連続試験では timeout 時に回数制限付きの再送を選べる。公式 API の `:espnow.stats/1` でドライバの drop 数を取得できるが、アプリの mailbox は無制限なので高負荷試験が必要
 - gateway の通信データと ESP-IDF の診断ログは同じ USB ストリームを流れる
 - ESP32-S3、複数 node、暗号化は未検証
 

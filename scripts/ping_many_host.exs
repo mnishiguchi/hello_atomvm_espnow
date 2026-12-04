@@ -10,12 +10,13 @@ Code.require_file("apps/nerves_host/lib/nerves_host/demo.ex", root)
 default_port =
   "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_38:44:BE:A5:04:DC-if00"
 
-{port, count} =
+{port, count, retries} =
   case System.argv() do
-    [] -> {default_port, 100}
-    [port] -> {port, 100}
-    [port, count] -> {port, String.to_integer(count)}
-    _ -> raise "使い方: elixir scripts/ping_many_host.exs [PORT [COUNT]]"
+    [] -> {default_port, 100, 0}
+    [port] -> {port, 100, 0}
+    [port, count] -> {port, String.to_integer(count), 0}
+    [port, count, retries] -> {port, String.to_integer(count), String.to_integer(retries)}
+    _ -> raise "使い方: elixir scripts/ping_many_host.exs [PORT [COUNT [RETRIES]]]"
   end
 
 resolved_port =
@@ -25,7 +26,7 @@ resolved_port =
   end
 
 Application.put_env(:nerves_host, :gateway_serial_port, resolved_port)
-summary = NervesHost.Demo.ping_many(count, 50)
+summary = NervesHost.Demo.ping_many(count, 50, retries)
 IO.inspect(summary, label: "集計")
 
 if summary.received != count do

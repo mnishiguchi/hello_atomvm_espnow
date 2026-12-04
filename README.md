@@ -1,16 +1,8 @@
 # hello_atomvm_espnow
 
-XIAO ESP32-C5 上の AtomVM から ESP-NOW を使い、Nerves まで含めた最小 PING/PONG を検証した PoC です。
-2026-11-03 に、次の 2 つの実験を完了しました。
+XIAO ESP32-C5 上の AtomVM から公式 ESP-NOW API を使い、PING/PONG を試す PoC です。2 台の ESP32 間通信と、開発ホスト・Raspberry Pi 4 の Nerves から USB gateway を経由する通信を確認しました。Pi の連続試験では再送なしで 500/500 回成功し、平均 RTT は 17.35 ms でした。実測値は [検証結果](docs/verification.md) を参照してください。
 
-| 実験 | 経路 | 結果 |
-| --- | --- | --- |
-| Experiment 1 | ESP32-C5 sender ↔ ESP32-C5 node | 121/121 成功、RTT 25〜47 ms |
-| Experiment 2 | Nerves ↔ USB gateway ↔ ESP32-C5 node | 100/100 成功、RTT 29〜52 ms |
-
-追加のホスト試験では、USB UART を開いたまま 500 回送信し、500/500 の往復に成功しました。
-
-当面の対象は XIAO ESP32-C5、AtomVM v0.7、ESP-IDF 5.5、Nerves 2.0.0-pre.5 です。
+当面の対象は XIAO ESP32-C5、AtomVM 0.7.0-beta.1 開発版（`dd3d0ea9`）、ESP-IDF 5.5、Nerves 2.0.0-pre.5 です。
 
 ## 仕組み
 
@@ -28,7 +20,28 @@ Raspberry Pi 4       XIAO gateway             XIAO node
     Nerves      <-- USB serial -->  AtomVM  <-- ESP-NOW -->  AtomVM
 ```
 
-sender と gateway は同じ物理ボードを使い、書き込む `.avm` だけを切り替えます。node とカスタム NIF は両実験で共通です。
+sender と gateway は同じ物理ボードを使い、書き込む `.avm` だけを切り替えます。node と公式 ESP-NOW 対応 firmware は両実験で共通です。
+
+## 公式 ESP-NOW API
+
+AtomVM の `:espnow` を直接呼び出します。
+
+```elixir
+{:ok, radio} = :espnow.open(channel: 6)
+:ok = :espnow.add_peer(radio, peer_mac)
+:ok = :espnow.send(radio, peer_mac, "PING 1\n")
+
+receive do
+  {:espnow, :rx, ^peer_mac, data, %{rssi: rssi}} ->
+    :erlang.display({data, rssi})
+after
+  1_000 -> :timeout
+end
+
+:ok = :espnow.close(radio)
+```
+
+`peer_mac` には相手の STA MAC（6 バイト）を設定します。公開済みの beta.0 ではなく、[公式 ESP-NOW が追加された commit](https://github.com/atomvm/AtomVM/commit/dd3d0ea930a25462e34b730a0ec7cc9b16092391) を使い、`CONFIG_AVM_ENABLE_ESPNOW=y` でビルドします。
 
 ## 実機写真
 
@@ -44,7 +57,7 @@ sender と gateway は同じ物理ボードを使い、書き込む `.avm` だ�
 | `apps/atomvm_node/` | PING を検証し、同じ sequence の PONG を返す |
 | `apps/atomvm_gateway/` | USB シリアルと ESP-NOW を行単位で中継する |
 | `apps/nerves_host/` | gateway を操作し、成功数と RTT を計測する Nerves アプリ |
-| `components/esp_now/` | ESP-IDF 用カスタム NIF と Elixir API |
+| `firmware/sdkconfig.espnow` | AtomVM 公式 ESP-NOW を有効にする設定 |
 | `components/wire_protocol/` | `PING <seq>\n` / `PONG <seq>\n` の共通処理 |
 | `scripts/` | ビルド、書き込み、ホスト試験の補助 |
 | `docs/` | 再現手順、設計判断、実測記録 |
@@ -62,7 +75,7 @@ make test
 make test-sender
 ```
 
-ESP-NOW NIF や実際の無線通信は、このテストの対象外です。
+公式ドライバと実際の無線通信はホストテストの対象外です。受信メッセージの形式、peer と sequence の照合はホストで確認できます。
 
 ## 実機で再現する
 

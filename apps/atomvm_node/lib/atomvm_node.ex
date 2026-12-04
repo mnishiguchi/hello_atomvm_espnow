@@ -1,68 +1,45 @@
 defmodule AtomvmNode do
   @moduledoc "ESP-NOW の PING を受け取って PONG を返す AtomVM entrypoint。"
-  alias AtomvmNode.{Config, Radio, Responder}
+  @compile {:no_warn_undefined, :espnow}
+  alias AtomvmNode.{Config, Responder}
 
   def start do
-    :erlang.display({:node, :starting, Config.channel()})
+    {:ok, radio} = :espnow.open(channel: Config.channel())
+    peer = Config.peer_mac()
 
-    case initialize() do
-      :ok ->
-        :erlang.display({:node, :ready, Radio.mac()})
-        loop()
-
-      {:error, reason} ->
-        :erlang.display({:node, :startup_failed, reason})
-        stopped_loop()
-    end
-  end
-
-  defp initialize do
-    with :ok <- Radio.start(Config.channel()),
-         :ok <- Radio.add_peer(Config.peer_mac()) do
-      :ok
-    end
-  end
-
-  defp loop do
-    case Radio.recv() do
-      {:ok, sender, bytes} ->
-        case HelloWireProtocol.validate_packet(bytes) do
-          :ok ->
-            line = binary_part(bytes, 0, byte_size(bytes) - 1)
-
-            case Responder.respond(line) do
-              {:ok, pong} ->
-                :erlang.display({:node, :ping, line})
-
-                case Radio.send(Config.peer_mac(), pong) do
-                  :ok -> :ok
-                  error -> :erlang.display({:node, :send_error, error})
-                end
-
-              _ ->
-                :ok
-            end
-
-          error ->
-            :erlang.display({:node, :invalid_packet, sender, error})
-        end
-
-      :none ->
-        Process.sleep(20)
-
-      error ->
-        :erlang.display({:node, :radio_error, error})
-        Process.sleep(100)
-    end
-
-    loop()
-  end
-
-  defp stopped_loop do
-    receive do
-      :stop -> :ok
+    try do
+      :ok = :espnow.add_peer(radio, peer)
+      :erlang.display({:node, :ready, peer})
+      loop(radio, peer)
     after
-      5_000 -> stopped_loop()
+      :espnow.close(radio)
+    end
+  end
+
+  defp loop(radio, peer) do
+    receive do
+      {:espnow, :rx, ^peer, bytes, %{rssi: rssi}} ->
+        respond(radio, peer, bytes, rssi)
+
+      {:espnow, :rx, _other, _packet, _meta} ->
+        :ok
+    end
+
+    loop(radio, peer)
+  end
+
+  defp respond(radio, peer, bytes, rssi) do
+    with :ok <- HelloWireProtocol.validate_packet(bytes),
+         line <- binary_part(bytes, 0, byte_size(bytes) - 1),
+         {:ok, pong} <- Responder.respond(line) do
+      :erlang.display({:node, :ping, line, rssi})
+
+      case :espnow.send(radio, peer, pong) do
+        :ok -> :ok
+        error -> :erlang.display({:node, :send_error, error})
+      end
+    else
+      error -> :erlang.display({:node, :invalid_packet, error})
     end
   end
 end

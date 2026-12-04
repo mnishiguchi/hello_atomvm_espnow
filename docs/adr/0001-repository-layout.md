@@ -14,7 +14,7 @@ Raspberry Pi 4 向けの Nerves と ESP32 向けの AtomVM では、依存関係
 Umbrella プロジェクトにはしません。
 
 共通の軽量な Elixir プロトコル処理は `components/wire_protocol` に集約し、各 `mix.exs` の `elixirc_paths` から参照します。
-ESP-NOW のネイティブアダプターは `components/esp_now` に配置します。
+当初は ESP-NOW のネイティブアダプターを `components/esp_now` に配置していました。この部分は [ADR 0004](0004-use-official-espnow.md) で変更しました。
 
 ## 影響
 

@@ -1,6 +1,33 @@
 defmodule AtomvmSender.Reply do
   @moduledoc "senderが受け取ったESP-NOWパケットを期待するPONGと照合する。"
 
+  # 不正なフレームが続いてもタイムアウトを延長しない。
+  def await(peer, sequence, timeout_ms) do
+    deadline = :erlang.monotonic_time(:millisecond) + timeout_ms
+    await_until(peer, sequence, deadline)
+  end
+
+  defp await_until(peer, sequence, deadline) do
+    remaining = deadline - :erlang.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      :timeout
+    else
+      receive do
+        {:espnow, :rx, ^peer, packet, %{rssi: rssi}} ->
+          case classify(packet, sequence) do
+            :match -> {:ok, rssi}
+            _ -> await_until(peer, sequence, deadline)
+          end
+
+        {:espnow, :rx, _other, _packet, _meta} ->
+          await_until(peer, sequence, deadline)
+      after
+        remaining -> :timeout
+      end
+    end
+  end
+
   def classify(packet, expected_sequence)
       when is_binary(packet) and is_integer(expected_sequence) do
     with :ok <- HelloWireProtocol.validate_packet(packet),

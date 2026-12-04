@@ -1,8 +1,18 @@
 defmodule AtomvmGateway.Forwarder do
   @moduledoc """
-  受信したバイト列を一切解釈せず反対側に転送するコアロジック。
-  Native driver を追加するときはこの関数に接続する。
+  USB の受信データを行に復元し、正常なフレームを元のバイト列で中継する。
   """
+
+  def serial_frames(pending, chunk) do
+    {lines, remaining} = HelloLineBuffer.feed_skipping_oversized(pending, chunk)
+
+    frames =
+      for line <- lines, {:ok, message} <- [HelloWireProtocol.decode(line)] do
+        {message, line <> "\n"}
+      end
+
+    {frames, remaining}
+  end
 
   def route(:serial, payload) when is_binary(payload), do: {:radio, payload}
   def route(:radio, payload) when is_binary(payload), do: {:serial, payload}

@@ -1,5 +1,5 @@
 #!/bin/sh
-# AtomVM packbeamアプリを書き込む。カスタムAtomVM + NIFファームウェアが前提。
+# AtomVM packbeam アプリを書き込む。公式 ESP-NOW 対応 firmware が前提。
 set -eu
 role="${1:-}"
 port="${2:-}"
